@@ -58,8 +58,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
         (widget.initialData['soal'] as List<dynamic>?) ??
         [];
 
-    _questions =
-        rawList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    _questions = rawList
+        .whereType()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     _mapelTitle =
         (widget.initialData['nama_mapel'] ?? 'Ruang Ujian').toString();
@@ -100,9 +102,18 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     return (q['id_soal'] ?? q['id'] ?? '').toString();
   }
 
+  String _sanitizeHtml(String raw) {
+    if (raw.trim().isEmpty) return '';
+    return raw.replaceAll(
+      RegExp(r'\bsrc\s*=\s*["\']\s*["\']', caseSensitive: false),
+      '',
+    );
+  }
+
   void _syncEssayControllerForCurrent() {
     if (_questions.isEmpty) return;
-    final qId = _extractQuestionId(_questions[_currentIndex]);
+    final safeIndex = _currentIndex.clamp(0, _questions.length - 1);
+    final qId = _extractQuestionId(_questions[safeIndex]);
     _essayController.text = _answers[qId] ?? '';
   }
 
@@ -497,11 +508,12 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   List<OptionMap> _extractNormalizedOptions(Map<String, dynamic> currentQ) {
     final rawOpts = currentQ['options'];
     if (rawOpts is List && rawOpts.isNotEmpty) {
-      return rawOpts.map((item) {
-        final m = Map<String, dynamic>.from(item as Map);
+      return rawOpts.whereType().map((item) {
+        final m = Map<String, dynamic>.from(item);
         final key = (m['key'] ?? m['label'] ?? '').toString();
         final label = (m['label'] ?? key).toString();
-        final html = (m['text_html'] ?? m['html'] ?? '').toString();
+        final html =
+            _sanitizeHtml((m['text_html'] ?? m['html'] ?? '').toString());
         return {'key': key, 'label': label, 'html': html};
       }).toList();
     }
@@ -509,15 +521,35 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     // Fallback apabila format lama opsi_a..opsi_e dikirim
     return [
       if ((currentQ['opsi_a'] ?? '').toString().isNotEmpty)
-        {'key': 'A', 'label': 'A', 'html': currentQ['opsi_a'].toString()},
+        {
+          'key': 'A',
+          'label': 'A',
+          'html': _sanitizeHtml(currentQ['opsi_a'].toString())
+        },
       if ((currentQ['opsi_b'] ?? '').toString().isNotEmpty)
-        {'key': 'B', 'label': 'B', 'html': currentQ['opsi_b'].toString()},
+        {
+          'key': 'B',
+          'label': 'B',
+          'html': _sanitizeHtml(currentQ['opsi_b'].toString())
+        },
       if ((currentQ['opsi_c'] ?? '').toString().isNotEmpty)
-        {'key': 'C', 'label': 'C', 'html': currentQ['opsi_c'].toString()},
+        {
+          'key': 'C',
+          'label': 'C',
+          'html': _sanitizeHtml(currentQ['opsi_c'].toString())
+        },
       if ((currentQ['opsi_d'] ?? '').toString().isNotEmpty)
-        {'key': 'D', 'label': 'D', 'html': currentQ['opsi_d'].toString()},
+        {
+          'key': 'D',
+          'label': 'D',
+          'html': _sanitizeHtml(currentQ['opsi_d'].toString())
+        },
       if ((currentQ['opsi_e'] ?? '').toString().isNotEmpty)
-        {'key': 'E', 'label': 'E', 'html': currentQ['opsi_e'].toString()},
+        {
+          'key': 'E',
+          'label': 'E',
+          'html': _sanitizeHtml(currentQ['opsi_e'].toString())
+        },
     ];
   }
 
@@ -530,35 +562,58 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Widget _wrapSafeContext(BuildContext context, Widget child) {
+    final localized = Localizations.override(
+      context: context,
+      delegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      child: child,
+    );
+    if (Overlay.maybeOf(context) != null) {
+      return localized;
+    }
+    return Overlay(
+      initialEntries: [
+        OverlayEntry(builder: (_) => localized),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_questions.isEmpty) {
-      return Scaffold(
-        appBar: AppBar(title: Text(_mapelTitle)),
-        body: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Daftar soal kosong pada jadwal ini.'),
-              const SizedBox(height: 12),
-              ElevatedButton(
-                onPressed: () => _submitExam(autoSubmit: false),
-                child: const Text('Kembali ke Dashboard'),
-              ),
-            ],
+      return _wrapSafeContext(
+        context,
+        Scaffold(
+          appBar: AppBar(title: Text(_mapelTitle)),
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Daftar soal kosong pada jadwal ini.'),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  onPressed: () => _submitExam(autoSubmit: false),
+                  child: const Text('Kembali ke Dashboard'),
+                ),
+              ],
+            ),
           ),
         ),
       );
     }
 
-    final currentQ = _questions[_currentIndex];
+    final safeIndex = _currentIndex.clamp(0, _questions.length - 1);
+    final currentQ = _questions[safeIndex];
     final qId = _extractQuestionId(currentQ);
     final int jenisSoal = int.tryParse('${currentQ['jenis'] ?? 1}') ?? 1;
-    final soalHtml = (currentQ['question_html'] ??
+    final soalHtml = _sanitizeHtml((currentQ['question_html'] ??
             currentQ['soal'] ??
             currentQ['pertanyaan'] ??
             '')
-        .toString();
+        .toString());
     final selectedOpt = _answers[qId] ?? '';
     final isRagu = _raguSet.contains(qId);
     final options = _extractNormalizedOptions(currentQ);
@@ -573,7 +628,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
       } catch (_) {}
     }
 
-    return PopScope(
+    final screen = PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
@@ -603,7 +658,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  'Soal ${_currentIndex + 1}/${_questions.length}',
+                  'Soal ${safeIndex + 1}/${_questions.length}',
                   style: const TextStyle(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
@@ -769,6 +824,13 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                     TextField(
                       controller: _essayController,
                       maxLines: jenisSoal == 5 ? 5 : 2,
+                      magnifierConfiguration:
+                          TextMagnifierConfiguration.disabled,
+                      style: const TextStyle(
+                        inherit: true,
+                        fontSize: 14.5,
+                        color: AppConfig.textMain,
+                      ),
                       onChanged: (val) {
                         if (val.trim().isEmpty) {
                           _answers.remove(qId);
@@ -779,9 +841,19 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                       },
                       decoration: InputDecoration(
                         hintText: 'Ketik jawaban Anda di sini...',
+                        hintStyle: const TextStyle(
+                          inherit: true,
+                          fontSize: 14,
+                          color: AppConfig.textMuted,
+                        ),
                         filled: true,
                         fillColor: AppConfig.bgColor,
                         border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide:
+                              const BorderSide(color: AppConfig.borderColor),
+                        ),
+                        enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide:
                               const BorderSide(color: AppConfig.borderColor),
@@ -803,8 +875,8 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
             child: Row(
               children: [
                 OutlinedButton(
-                  onPressed: _currentIndex > 0
-                      ? () => _goToQuestion(_currentIndex - 1)
+                  onPressed: safeIndex > 0
+                      ? () => _goToQuestion(safeIndex - 1)
                       : null,
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
@@ -834,10 +906,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (_currentIndex < _questions.length - 1)
+                if (safeIndex < _questions.length - 1)
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () => _goToQuestion(_currentIndex + 1),
+                      onPressed: () => _goToQuestion(safeIndex + 1),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppConfig.primaryColor,
                         foregroundColor: Colors.white,
@@ -873,5 +945,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+
+    return _wrapSafeContext(context, screen);
   }
 }
