@@ -39,7 +39,7 @@ class ByethostHelper {
     );
   }
 
-  static Future> getHeaders(String baseUrl) async {
+  static Future getHeaders(String baseUrl) async {
     final cookie = await getBypassCookie(baseUrl);
     return <String, String>{
       'Accept': 'application/json',
