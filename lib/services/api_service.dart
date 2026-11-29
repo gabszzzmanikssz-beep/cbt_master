@@ -4,6 +4,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
+import 'byethost_helper.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef StringMap = Map<String, String>;
@@ -34,7 +35,10 @@ class ApiService {
 
   static Future<StringMap> _buildHeaders({bool withAuth = true}) async {
     final dev = await getDeviceIdentity();
+    final bypassHeaders = await ByethostHelper.getHeaders(AppConfig.apiBaseUrl);
+
     final StringMap headers = {
+      ...bypassHeaders,
       'Accept': 'application/json',
       'Content-Type': 'application/json',
       'X-Device-Id': dev['device_id']!,
