@@ -7,6 +7,9 @@ import '../services/api_service.dart';
 import '../services/exam_security.dart';
 import 'dashboard_screen.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+typedef OptionMap = Map<String, String>;
+
 class ExamScreen extends StatefulWidget {
   final int idJadwal;
   final Map<String, dynamic> initialData;
@@ -22,7 +25,7 @@ class ExamScreen extends StatefulWidget {
 }
 
 class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
-  List> _questions = [];
+  List<JsonMap> _questions = [];
   final Map<String, String> _answers = {};
   final Set<String> _raguSet = {};
   final Set<String> _dirtyQuestionIds = {};
@@ -210,7 +213,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   Future<void> _syncAnswersBatch() async {
     if (_dirtyQuestionIds.isEmpty || _isSyncing) return;
 
-    final List> batchToSend = [];
+    final List<JsonMap> batchToSend = [];
     final sentIds = <String>[];
 
     for (final qId in _dirtyQuestionIds) {
@@ -491,8 +494,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     );
   }
 
-  List> _extractNormalizedOptions(
-      Map<String, dynamic> currentQ) {
+  List<OptionMap> _extractNormalizedOptions(Map<String, dynamic> currentQ) {
     final rawOpts = currentQ['options'];
     if (rawOpts is List && rawOpts.isNotEmpty) {
       return rawOpts.map((item) {
