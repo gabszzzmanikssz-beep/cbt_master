@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
 import '../services/exam_security.dart';
@@ -36,14 +36,15 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       final res = await ApiService.getDetailUjian(widget.idJadwal);
       if (!mounted) return;
 
-      if (res['status'] == true && res['data'] != null) {
+      if (res['status'] == true && res['data'] is Map) {
         setState(() {
-          _detail = res['data'] as Map<String, dynamic>;
+          _detail = Map<String, dynamic>.from(res['data'] as Map);
           _isLoading = false;
         });
       } else {
         setState(() {
-          _errorMsg = (res['message'] ?? 'Gagal memuat detail ujian.').toString();
+          _errorMsg =
+              (res['message'] ?? 'Gagal memuat detail ujian.').toString();
           _isLoading = false;
         });
       }
@@ -56,32 +57,60 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
     }
   }
 
+  bool get _isInProgress {
+    final val = _detail['is_in_progress'] ?? false;
+    return val == true || val == 1 || val.toString() == '1';
+  }
+
+  bool get _proctorVerified {
+    if (!_detail.containsKey('proctor_verified')) return true;
+    final val = _detail['proctor_verified'];
+    return val == true || val == 1 || val.toString() == '1';
+  }
+
   bool get _butuhToken {
-    final val = _detail['pakai_token'] ?? _detail['butuh_token'] ?? _detail['token_required'] ?? 0;
+    if (_isInProgress) return false;
+    final val = _detail['wajib_token'] ??
+        _detail['pakai_token'] ??
+        _detail['butuh_token'] ??
+        _detail['token_required'] ??
+        false;
     return val == true || val == 1 || val.toString() == '1';
   }
 
   Future<void> _mulaiUjian() async {
+    if (!_proctorVerified) {
+      _showSnack(
+        (_detail['proctor_message'] ??
+                'Menunggu verifikasi kehadiran oleh Pengawas Ruang.')
+            .toString(),
+        isError: true,
+      );
+      return;
+    }
+
     if (!_agreedRules) {
-      _showSnack('Centang pernyataan persetujuan tata tertib terlebih dahulu.', isError: true);
+      _showSnack('Centang pernyataan persetujuan tata tertib terlebih dahulu.',
+          isError: true);
       return;
     }
 
     final tokenInput = _tokenController.text.trim().toUpperCase();
     if (_butuhToken && tokenInput.isEmpty) {
-      _showSnack('Token ujian wajib diisi sesuai arahan pengawas.', isError: true);
+      _showSnack('Token ujian wajib diisi sesuai arahan pengawas.',
+          isError: true);
       return;
     }
 
     setState(() => _isStarting = true);
     try {
-      final res = await ApiService.mulaiUjian(widget.idJadwal, token: tokenInput);
+      final res =
+          await ApiService.mulaiUjian(widget.idJadwal, token: tokenInput);
       if (!mounted) return;
 
-      if (res['status'] == true && res['data'] != null) {
-        final examPayload = res['data'] as Map<String, dynamic>;
+      if (res['status'] == true && res['data'] is Map) {
+        final examPayload = Map<String, dynamic>.from(res['data'] as Map);
 
-        // Aktifkan pengamanan layar & Screen Pinning sebelum masuk ruang soal
         await ExamSecurity.enableSecureMode();
         await ExamSecurity.startLockTask();
 
@@ -96,11 +125,17 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
           ),
         );
       } else {
-        _showSnack((res['message'] ?? 'Tidak dapat memulai ujian. Periksa token Anda.').toString(), isError: true);
+        _showSnack(
+          (res['message'] ??
+                  'Tidak dapat memulai ujian. Periksa token atau status verifikasi Anda.')
+              .toString(),
+          isError: true,
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      _showSnack('Gagal menghubungi server untuk memulai ujian.', isError: true);
+      _showSnack('Gagal menghubungi server untuk memulai ujian.',
+          isError: true);
     } finally {
       if (mounted) setState(() => _isStarting = false);
     }
@@ -110,7 +145,8 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: isError ? AppConfig.dangerColor : AppConfig.successColor,
+        backgroundColor:
+            isError ? AppConfig.dangerColor : AppConfig.successColor,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -124,22 +160,53 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final mapel = (_detail['nama_mapel'] ?? _detail['mapel'] ?? 'Mata Pelajaran').toString();
-    final jenis = (_detail['nama_ujian'] ?? _detail['jenis_ujian'] ?? 'Ujian CBT').toString();
-    final guru = (_detail['nama_guru'] ?? _detail['guru'] ?? '-').toString();
-    final durasi = '${_detail['durasi'] ?? _detail['lama_ujian'] ?? 60} Menit';
-    final jmlSoal = '${_detail['jumlah_soal'] ?? _detail['jml_soal'] ?? '-'} Butir';
+    final mapel =
+        (_detail['nama_mapel'] ?? _detail['mapel'] ?? 'Mata Pelajaran')
+            .toString();
+    final jenis =
+        (_detail['jenis_ujian'] ?? _detail['nama_ujian'] ?? 'Ujian CBT')
+            .toString();
+    final pengawas =
+        (_detail['pengawas'] ?? _detail['nama_guru'] ?? '-').toString();
+    final ruang = (_detail['ruang'] ?? '-').toString();
+    final sesi = (_detail['sesi'] ?? '-').toString();
+    final waktuSesi = (_detail['waktu_sesi'] ?? '-').toString();
+    final durasi =
+        '${_detail['durasi_menit'] ?? _detail['durasi'] ?? _detail['lama_ujian'] ?? 60} Menit';
+    final jmlSoal =
+        '${_detail['jumlah_soal'] ?? _detail['jml_soal'] ?? '-'} Butir';
     final maxPelanggaran = '${_detail['max_pelanggaran'] ?? 3} Kali';
+    final proctorMessage = (_detail['proctor_message'] ?? '').toString();
+
+    final rawRules = _detail['tata_tertib'];
+    final List<String> rulesList = rawRules is List
+        ? rawRules.map((e) => e.toString()).toList()
+        : [
+            'Aplikasi akan mengaktifkan mode Pin Layar (Screen Pinning) dan memblokir tangkapan layar.',
+            'Dilarang menekan tombol Home, Recent Apps, Split Screen, atau membuka notifikasi melayang.',
+            'Setiap upaya keluar aplikasi tercatat otomatis ke server pengawas dan dapat mengunci ujian.',
+          ];
 
     return Scaffold(
+      backgroundColor: AppConfig.bgColor,
       appBar: AppBar(
         backgroundColor: Colors.white,
         surfaceTintColor: Colors.white,
-        elevation: 0,
+        elevation: 0.5,
         title: const Text(
           'Konfirmasi Ujian',
-          style: TextStyle(fontWeight: FontWeight.w800, color: AppConfig.textMain, fontSize: 17),
+          style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: AppConfig.textMain,
+              fontSize: 17),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Perbarui Status',
+            onPressed: _isLoading ? null : _fetchDetail,
+            icon: const Icon(Icons.refresh_rounded, color: AppConfig.textMain),
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
@@ -150,9 +217,14 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_errorMsg!, textAlign: TextAlign.center, style: const TextStyle(color: AppConfig.dangerColor)),
+                        Text(_errorMsg!,
+                            textAlign: TextAlign.center,
+                            style:
+                                const TextStyle(color: AppConfig.dangerColor)),
                         const SizedBox(height: 12),
-                        ElevatedButton(onPressed: _fetchDetail, child: const Text('Coba Lagi')),
+                        ElevatedButton(
+                            onPressed: _fetchDetail,
+                            child: const Text('Coba Lagi')),
                       ],
                     ),
                   ),
@@ -160,6 +232,37 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
               : ListView(
                   padding: const EdgeInsets.all(18),
                   children: [
+                    if (!_proctorVerified) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_user_outlined,
+                                color: AppConfig.dangerColor, size: 22),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                proctorMessage.isNotEmpty
+                                    ? proctorMessage
+                                    : 'Menunggu verifikasi kehadiran oleh Pengawas Ruang.',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppConfig.dangerColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
                     // Kartu Ringkasan Ujian
                     Container(
                       padding: const EdgeInsets.all(18),
@@ -172,26 +275,41 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
                               color: AppConfig.primarySoft,
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
                               jenis,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppConfig.primaryColor),
+                              style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppConfig.primaryColor),
                             ),
                           ),
                           const SizedBox(height: 10),
                           Text(
                             mapel,
-                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: AppConfig.textMain),
+                            style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w800,
+                                color: AppConfig.textMain),
                           ),
                           const Divider(height: 24),
-                          _infoRow(Icons.person_outline_rounded, 'Guru Pengampu', guru),
-                          _infoRow(Icons.timer_outlined, 'Alokasi Waktu', durasi),
-                          _infoRow(Icons.format_list_numbered_rounded, 'Jumlah Soal', jmlSoal),
-                          _infoRow(Icons.gpp_maybe_outlined, 'Batas Pelanggaran', maxPelanggaran),
+                          _infoRow(Icons.meeting_room_outlined, 'Ruang & Sesi',
+                              '$ruang • $sesi'),
+                          _infoRow(
+                              Icons.schedule_rounded, 'Waktu Sesi', waktuSesi),
+                          _infoRow(Icons.person_outline_rounded,
+                              'Pengawas Ruang', pengawas),
+                          _infoRow(
+                              Icons.timer_outlined, 'Alokasi Waktu', durasi),
+                          _infoRow(Icons.format_list_numbered_rounded,
+                              'Jumlah Soal', jmlSoal),
+                          _infoRow(Icons.gpp_maybe_outlined,
+                              'Batas Pelanggaran', maxPelanggaran),
                         ],
                       ),
                     ),
@@ -205,26 +323,36 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(color: const Color(0xFFFDE68A)),
                       ),
-                      child: const Column(
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          const Row(
                             children: [
-                              Icon(Icons.shield_outlined, color: Color(0xFFD97706), size: 20),
+                              Icon(Icons.shield_outlined,
+                                  color: Color(0xFFD97706), size: 20),
                               SizedBox(width: 8),
                               Text(
                                 'Tata Tertib Ruang Ujian',
-                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF92400E)),
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14,
+                                    color: Color(0xFF92400E)),
                               ),
                             ],
                           ),
-                          SizedBox(height: 10),
-                          Text(
-                            '1. Aplikasi akan mengaktifkan mode Pin Layar (Screen Pinning) dan memblokir tangkapan layar.\n'
-                            '2. Dilarang menekan tombol Home, Recent Apps, Split Screen, atau membuka notifikasi melayang.\n'
-                            '3. Setiap upaya keluar aplikasi tercatat otomatis ke server pengawas dan dapat mengunci ujian.',
-                            style: TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF78350F)),
-                          ),
+                          const SizedBox(height: 10),
+                          ...rulesList.asMap().entries.map(
+                                (entry) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text(
+                                    '${entry.key + 1}. ${entry.value}',
+                                    style: const TextStyle(
+                                        fontSize: 12.5,
+                                        height: 1.45,
+                                        color: Color(0xFF78350F)),
+                                  ),
+                                ),
+                              ),
                         ],
                       ),
                     ),
@@ -244,21 +372,29 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                           children: [
                             const Text(
                               'Token Ujian',
-                              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppConfig.textMain),
+                              style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppConfig.textMain),
                             ),
                             const SizedBox(height: 8),
                             TextField(
                               controller: _tokenController,
                               textCapitalization: TextCapitalization.characters,
-                              style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 2, fontSize: 16),
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 2,
+                                  fontSize: 16),
                               decoration: InputDecoration(
-                                hintText: 'Masukkan 6 digit token',
-                                prefixIcon: const Icon(Icons.vpn_key_outlined),
+                                hintText: 'Masukkan token ujian',
+                                prefixIcon:
+                                    const Icon(Icons.vpn_key_outlined),
                                 filled: true,
                                 fillColor: AppConfig.bgColor,
                                 border: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
-                                  borderSide: const BorderSide(color: AppConfig.borderColor),
+                                  borderSide: const BorderSide(
+                                      color: AppConfig.borderColor),
                                 ),
                               ),
                             ),
@@ -270,12 +406,14 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
                     CheckboxListTile(
                       value: _agreedRules,
-                      onChanged: (v) => setState(() => _agreedRules = v ?? false),
+                      onChanged: (v) =>
+                          setState(() => _agreedRules = v ?? false),
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
                       title: const Text(
                         'Saya siap mengerjakan ujian secara jujur dan menyetujui penguncian layar selama ujian berlangsung.',
-                        style: TextStyle(fontSize: 12.5, color: AppConfig.textMain),
+                        style:
+                            TextStyle(fontSize: 12.5, color: AppConfig.textMain),
                       ),
                     ),
                     const SizedBox(height: 14),
@@ -283,22 +421,32 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                     SizedBox(
                       height: 52,
                       child: ElevatedButton.icon(
-                        onPressed: _isStarting ? null : _mulaiUjian,
+                        onPressed:
+                            (_isStarting || !_proctorVerified) ? null : _mulaiUjian,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppConfig.primaryColor,
+                          backgroundColor: _isInProgress
+                              ? AppConfig.warningColor
+                              : AppConfig.primaryColor,
                           foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
                         ),
                         icon: _isStarting
                             ? const SizedBox(
                                 width: 20,
                                 height: 20,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2.5),
                               )
                             : const Icon(Icons.lock_open_rounded),
                         label: Text(
-                          _isStarting ? 'Menyiapkan Soal...' : 'Mulai Kerjakan Ujian',
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                          _isStarting
+                              ? 'Menyiapkan Soal...'
+                              : (_isInProgress
+                                  ? 'Lanjutkan Kerjakan Ujian'
+                                  : 'Mulai Kerjakan Ujian'),
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w800),
                         ),
                       ),
                     ),
@@ -314,9 +462,20 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
         children: [
           Icon(icon, size: 18, color: AppConfig.textMuted),
           const SizedBox(width: 10),
-          Text(label, style: const TextStyle(fontSize: 13, color: AppConfig.textMuted)),
+          Text(label,
+              style:
+                  const TextStyle(fontSize: 13, color: AppConfig.textMuted)),
           const Spacer(),
-          Text(value, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: AppConfig.textMain)),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppConfig.textMain),
+            ),
+          ),
         ],
       ),
     );
