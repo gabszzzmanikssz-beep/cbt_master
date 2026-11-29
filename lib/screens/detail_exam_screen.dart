@@ -19,6 +19,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   bool _isStarting = false;
   bool _agreedRules = false;
   String? _errorMsg;
+  String? _actionErrorMsg;
   Map<String, dynamic> _detail = {};
   Timer? _verifyPollTimer;
 
@@ -26,6 +27,16 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   void initState() {
     super.initState();
     _fetchDetail();
+  }
+
+  bool _isSuccessStatus(Map<String, dynamic> res) {
+    final rawStatus = res['status'] ?? res['success'];
+    if (rawStatus == true || rawStatus == 1) return true;
+    final normalized = rawStatus?.toString().trim().toLowerCase() ?? '';
+    return normalized == '1' ||
+        normalized == 'true' ||
+        normalized == 'ok' ||
+        normalized == 'success';
   }
 
   Future<void> _fetchDetail({bool silent = false}) async {
@@ -40,7 +51,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       final res = await ApiService.getDetailUjian(widget.idJadwal);
       if (!mounted) return;
 
-      if (res['status'] == true && res['data'] is Map) {
+      if (_isSuccessStatus(res) && res['data'] is Map) {
         setState(() {
           _detail = Map<String, dynamic>.from(res['data'] as Map);
           _isLoading = false;
@@ -111,7 +122,9 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   Future<void> _mulaiUjian() async {
     if (_isStarting) return;
 
-    // Jika status di layar masih belum terverifikasi, coba tarik data terbaru dari server dulu
+    setState(() => _actionErrorMsg = null);
+
+    // Jika status di layar masih belum terverifikasi, tarik data terbaru dari server dulu
     if (!_proctorVerified) {
       setState(() => _isStarting = true);
       await _fetchDetail(silent: true);
@@ -119,28 +132,28 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       setState(() => _isStarting = false);
 
       if (!_proctorVerified) {
-        _showSnack(
-          (_detail['proctor_message'] ??
-                  'Menunggu verifikasi kehadiran oleh Pengawas Ruang.')
-              .toString(),
-          isError: true,
-        );
+        final msg = (_detail['proctor_message'] ??
+                'Menunggu verifikasi kehadiran oleh Pengawas Ruang.')
+            .toString();
+        setState(() => _actionErrorMsg = msg);
+        _showSnack(msg, isError: true);
         return;
       }
     }
 
     if (!_agreedRules) {
-      _showSnack(
-        'Centang kotak persetujuan tata tertib di atas tombol terlebih dahulu.',
-        isError: true,
-      );
+      const msg =
+          'Centang kotak persetujuan tata tertib di atas tombol terlebih dahulu.';
+      setState(() => _actionErrorMsg = msg);
+      _showSnack(msg, isError: true);
       return;
     }
 
     final tokenInput = _tokenController.text.trim().toUpperCase();
     if (_butuhToken && tokenInput.isEmpty) {
-      _showSnack('Token ujian wajib diisi sesuai arahan pengawas.',
-          isError: true);
+      const msg = 'Token ujian wajib diisi sesuai arahan pengawas.';
+      setState(() => _actionErrorMsg = msg);
+      _showSnack(msg, isError: true);
       return;
     }
 
@@ -150,15 +163,35 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
           await ApiService.mulaiUjian(widget.idJadwal, token: tokenInput);
       if (!mounted) return;
 
-      if (res['status'] == true && res['data'] is Map) {
-        final examPayload = Map<String, dynamic>.from(res['data'] as Map);
+      final bool isOk = _isSuccessStatus(res);
+      Map<String, dynamic>? examPayload;
 
-        // Jalankan mode keamanan secara terpisah agar tidak memblokir masuk ruang ujian
+      if (res['data'] is Map) {
+        examPayload = <String, dynamic>{
+          ..._detail,
+          ...Map<String, dynamic>.from(res['data'] as Map),
+        };
+      } else if (res['data'] is List) {
+        examPayload = <String, dynamic>{
+          ..._detail,
+          'questions': res['data'],
+        };
+      } else if (res['questions'] is List || res['soal'] is List) {
+        examPayload = <String, dynamic>{
+          ..._detail,
+          ...res,
+        };
+      }
+
+      if (isOk && examPayload != null) {
+        // Batasi maksimal 2 detik agar penguncian layar Android tidak menahan navigasi
         try {
-          await ExamSecurity.enableSecureMode();
+          await ExamSecurity.enableSecureMode()
+              .timeout(const Duration(seconds: 2));
         } catch (_) {}
         try {
-          await ExamSecurity.startLockTask();
+          await ExamSecurity.startLockTask()
+              .timeout(const Duration(seconds: 2));
         } catch (_) {}
 
         if (!mounted) return;
@@ -168,22 +201,22 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
           MaterialPageRoute(
             builder: (_) => ExamScreen(
               idJadwal: widget.idJadwal,
-              initialData: examPayload,
+              initialData: examPayload!,
             ),
           ),
         );
       } else {
-        _showSnack(
-          (res['message'] ??
-                  'Tidak dapat memulai ujian. Periksa token atau status verifikasi Anda.')
-              .toString(),
-          isError: true,
-        );
+        final serverMsg = (res['message'] ??
+                'Server menolak memulai ujian (status: ${res['status']}, tipe data: ${res['data']?.runtimeType}).')
+            .toString();
+        setState(() => _actionErrorMsg = serverMsg);
+        _showSnack(serverMsg, isError: true);
       }
     } catch (e) {
       if (!mounted) return;
-      _showSnack('Gagal menghubungi server untuk memulai ujian.',
-          isError: true);
+      final errMsg = 'Gagal memulai ujian: $e';
+      setState(() => _actionErrorMsg = errMsg);
+      _showSnack(errMsg, isError: true);
     } finally {
       if (mounted) setState(() => _isStarting = false);
     }
@@ -502,8 +535,10 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                       ),
                       child: CheckboxListTile(
                         value: _agreedRules,
-                        onChanged: (v) =>
-                            setState(() => _agreedRules = v ?? false),
+                        onChanged: (v) => setState(() {
+                          _agreedRules = v ?? false;
+                          if (_agreedRules) _actionErrorMsg = null;
+                        }),
                         activeColor: AppConfig.primaryColor,
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 2),
@@ -515,7 +550,37 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
+
+                    if (_actionErrorMsg != null) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF2F2),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.error_outline_rounded,
+                                color: AppConfig.dangerColor, size: 19),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _actionErrorMsg!,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppConfig.dangerColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
 
                     SizedBox(
                       height: 52,
