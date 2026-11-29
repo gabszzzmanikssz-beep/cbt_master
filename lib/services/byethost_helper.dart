@@ -6,7 +6,6 @@ class ByethostHelper {
   static const String userAgent =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
 
-  /// Membuka URL di WebView latar belakang agar aes.js menghasilkan cookie __test
   static Future<String> getBypassCookie(String baseUrl) async {
     if (cachedCookie != null && cachedCookie!.contains('__test=')) {
       return cachedCookie!;
@@ -40,10 +39,9 @@ class ByethostHelper {
     );
   }
 
-  /// Header siap pakai untuk setiap request http.get / http.post ke API
   static Future> getHeaders(String baseUrl) async {
     final cookie = await getBypassCookie(baseUrl);
-    return {
+    return <String, String>{
       'Accept': 'application/json',
       'User-Agent': userAgent,
       if (cookie.isNotEmpty) 'Cookie': cookie,
