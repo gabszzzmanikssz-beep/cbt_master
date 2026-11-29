@@ -6,6 +6,8 @@ import '../services/api_service.dart';
 import 'detail_exam_screen.dart';
 import 'login_screen.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
@@ -22,9 +24,9 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Map<String, dynamic> _appSettings = {};
   Map<String, dynamic> _profile = {};
-  List> _activeExams = [];
-  List> _upcomingExams = [];
-  List> _examHistory = [];
+  List<JsonMap> _activeExams = [];
+  List<JsonMap> _upcomingExams = [];
+  List<JsonMap> _examHistory = [];
 
   @override
   void initState() {
