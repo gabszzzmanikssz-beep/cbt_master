@@ -246,15 +246,21 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
   void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor:
-            isError ? AppConfig.dangerColor : AppConfig.successColor,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    try {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      if (messenger == null) return;
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor:
+              isError ? AppConfig.dangerColor : AppConfig.successColor,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      // Abaikan jika ScaffoldMessenger tidak tersedia; pesan tetap tampil di kotak merah layar
+    }
   }
 
   @override
@@ -265,7 +271,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   }
 
   Widget _wrapSafeContext(BuildContext context, Widget child) {
-    final localized = Localizations.override(
+    Widget result = Localizations.override(
       context: context,
       delegates: const [
         DefaultMaterialLocalizations.delegate,
@@ -273,14 +279,17 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       ],
       child: child,
     );
-    if (Overlay.maybeOf(context) != null) {
-      return localized;
+    if (ScaffoldMessenger.maybeOf(context) == null) {
+      result = ScaffoldMessenger(child: result);
     }
-    return Overlay(
-      initialEntries: [
-        OverlayEntry(builder: (_) => localized),
-      ],
-    );
+    if (Overlay.maybeOf(context) == null) {
+      result = Overlay(
+        initialEntries: [
+          OverlayEntry(builder: (_) => result),
+        ],
+      );
+    }
+    return result;
   }
 
   @override
