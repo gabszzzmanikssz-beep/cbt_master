@@ -104,10 +104,9 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
 
   String _sanitizeHtml(String raw) {
     if (raw.trim().isEmpty) return '';
-    return raw.replaceAll(
-      RegExp(r'\bsrc\s*=\s*["\']\s*["\']', caseSensitive: false),
-      '',
-    );
+    return raw
+        .replaceAll(RegExp(r'\bsrc\s*=\s*""', caseSensitive: false), '')
+        .replaceAll(RegExp(r"\bsrc\s*=\s*''", caseSensitive: false), '');
   }
 
   void _syncEssayControllerForCurrent() {
