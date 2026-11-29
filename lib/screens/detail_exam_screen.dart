@@ -142,6 +142,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   }
 
   void _showSnack(String msg, {bool isError = false}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
@@ -156,6 +157,25 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   void dispose() {
     _tokenController.dispose();
     super.dispose();
+  }
+
+  Widget _wrapSafeContext(BuildContext context, Widget child) {
+    final localized = Localizations.override(
+      context: context,
+      delegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      child: child,
+    );
+    if (Overlay.maybeOf(context) != null) {
+      return localized;
+    }
+    return Overlay(
+      initialEntries: [
+        OverlayEntry(builder: (_) => localized),
+      ],
+    );
   }
 
   @override
@@ -187,7 +207,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
             'Setiap upaya keluar aplikasi tercatat otomatis ke server pengawas dan dapat mengunci ujian.',
           ];
 
-    return Scaffold(
+    final screen = Scaffold(
       backgroundColor: AppConfig.bgColor,
       appBar: AppBar(
         backgroundColor: Colors.white,
@@ -381,17 +401,33 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                             TextField(
                               controller: _tokenController,
                               textCapitalization: TextCapitalization.characters,
+                              magnifierConfiguration:
+                                  TextMagnifierConfiguration.disabled,
                               style: const TextStyle(
+                                  inherit: true,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 2,
-                                  fontSize: 16),
+                                  fontSize: 16,
+                                  color: AppConfig.textMain),
                               decoration: InputDecoration(
                                 hintText: 'Masukkan token ujian',
+                                hintStyle: const TextStyle(
+                                  inherit: true,
+                                  fontSize: 14,
+                                  letterSpacing: 0,
+                                  fontWeight: FontWeight.normal,
+                                  color: AppConfig.textMuted,
+                                ),
                                 prefixIcon:
                                     const Icon(Icons.vpn_key_outlined),
                                 filled: true,
                                 fillColor: AppConfig.bgColor,
                                 border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: const BorderSide(
+                                      color: AppConfig.borderColor),
+                                ),
+                                enabledBorder: OutlineInputBorder(
                                   borderRadius: BorderRadius.circular(12),
                                   borderSide: const BorderSide(
                                       color: AppConfig.borderColor),
@@ -453,6 +489,8 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                   ],
                 ),
     );
+
+    return _wrapSafeContext(context, screen);
   }
 
   Widget _infoRow(IconData icon, String label, String value) {
