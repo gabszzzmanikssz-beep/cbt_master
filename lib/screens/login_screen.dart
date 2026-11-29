@@ -71,7 +71,8 @@ class _LoginScreenState extends State<LoginScreen> {
             : <String, dynamic>{};
 
         final prefs = await SharedPreferences.getInstance();
-        final accessToken = (data['access_token'] ?? '').toString();
+        final accessToken =
+            (data['access_token'] ?? data['token'] ?? '').toString();
         if (accessToken.isNotEmpty) {
           await prefs.setString('cbt_access_token', accessToken);
         }
@@ -105,12 +106,50 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _showSnack(String msg, {bool isError = false}) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
         backgroundColor:
             isError ? AppConfig.dangerColor : AppConfig.successColor,
         behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  InputDecoration _buildInputDecoration({
+    required String hintText,
+    required IconData prefixIcon,
+    Widget? suffixIcon,
+  }) {
+    const borderSide = BorderSide(color: AppConfig.borderColor, width: 1);
+    const focusedBorderSide =
+        BorderSide(color: AppConfig.primaryColor, width: 1.5);
+    final radius = BorderRadius.circular(12);
+
+    return InputDecoration(
+      hintText: hintText,
+      hintStyle: const TextStyle(
+        inherit: true,
+        fontSize: 14,
+        color: AppConfig.textMuted,
+      ),
+      prefixIcon: Icon(prefixIcon, color: AppConfig.textMuted),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: AppConfig.bgColor,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      border: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: borderSide,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: borderSide,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: focusedBorderSide,
       ),
     );
   }
@@ -124,7 +163,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final content = Scaffold(
       backgroundColor: AppConfig.bgColor,
       body: SafeArea(
         child: Center(
@@ -198,21 +237,16 @@ class _LoginScreenState extends State<LoginScreen> {
                       TextField(
                         controller: _userController,
                         textInputAction: TextInputAction.next,
-                        decoration: InputDecoration(
+                        magnifierConfiguration:
+                            TextMagnifierConfiguration.disabled,
+                        style: const TextStyle(
+                          inherit: true,
+                          fontSize: 15,
+                          color: AppConfig.textMain,
+                        ),
+                        decoration: _buildInputDecoration(
                           hintText: 'Contoh: 20260012',
-                          prefixIcon: const Icon(Icons.person_outline_rounded),
-                          filled: true,
-                          fillColor: AppConfig.bgColor,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: AppConfig.borderColor),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: AppConfig.borderColor),
-                          ),
+                          prefixIcon: Icons.person_outline_rounded,
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -229,9 +263,16 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _passController,
                         obscureText: _obscurePass,
                         onSubmitted: (_) => _handleLogin(),
-                        decoration: InputDecoration(
+                        magnifierConfiguration:
+                            TextMagnifierConfiguration.disabled,
+                        style: const TextStyle(
+                          inherit: true,
+                          fontSize: 15,
+                          color: AppConfig.textMain,
+                        ),
+                        decoration: _buildInputDecoration(
                           hintText: 'Masukkan password',
-                          prefixIcon: const Icon(Icons.lock_outline_rounded),
+                          prefixIcon: Icons.lock_outline_rounded,
                           suffixIcon: IconButton(
                             onPressed: () =>
                                 setState(() => _obscurePass = !_obscurePass),
@@ -239,19 +280,8 @@ class _LoginScreenState extends State<LoginScreen> {
                               _obscurePass
                                   ? Icons.visibility_off_outlined
                                   : Icons.visibility_outlined,
+                              color: AppConfig.textMuted,
                             ),
-                          ),
-                          filled: true,
-                          fillColor: AppConfig.bgColor,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: AppConfig.borderColor),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide:
-                                const BorderSide(color: AppConfig.borderColor),
                           ),
                         ),
                       ),
@@ -315,6 +345,25 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
+    );
+
+    final withLocalizations = Localizations.override(
+      context: context,
+      delegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      child: content,
+    );
+
+    if (Overlay.maybeOf(context) != null) {
+      return withLocalizations;
+    }
+
+    return Overlay(
+      initialEntries: [
+        OverlayEntry(builder: (_) => withLocalizations),
+      ],
     );
   }
 }
