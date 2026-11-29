@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
@@ -19,6 +20,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
   bool _agreedRules = false;
   String? _errorMsg;
   Map<String, dynamic> _detail = {};
+  Timer? _verifyPollTimer;
 
   @override
   void initState() {
@@ -26,11 +28,13 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
     _fetchDetail();
   }
 
-  Future<void> _fetchDetail() async {
-    setState(() {
-      _isLoading = true;
-      _errorMsg = null;
-    });
+  Future<void> _fetchDetail({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _errorMsg = null;
+      });
+    }
 
     try {
       final res = await ApiService.getDetailUjian(widget.idJadwal);
@@ -40,8 +44,10 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
         setState(() {
           _detail = Map<String, dynamic>.from(res['data'] as Map);
           _isLoading = false;
+          _errorMsg = null;
         });
-      } else {
+        _manageVerifyPolling();
+      } else if (!silent) {
         setState(() {
           _errorMsg =
               (res['message'] ?? 'Gagal memuat detail ujian.').toString();
@@ -49,7 +55,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
         });
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || silent) return;
       setState(() {
         _errorMsg = 'Terjadi gangguan koneksi saat memuat detail ujian.';
         _isLoading = false;
@@ -57,15 +63,38 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
     }
   }
 
+  void _manageVerifyPolling() {
+    if (_proctorVerified) {
+      _verifyPollTimer?.cancel();
+      _verifyPollTimer = null;
+      return;
+    }
+
+    // Jika belum terverifikasi, cek otomatis setiap 5 detik tanpa loading layar penuh
+    _verifyPollTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted || _isStarting) return;
+      _fetchDetail(silent: true);
+    });
+  }
+
   bool get _isInProgress {
     final val = _detail['is_in_progress'] ?? false;
-    return val == true || val == 1 || val.toString() == '1';
+    final normalized = val.toString().trim().toLowerCase();
+    return val == true || val == 1 || normalized == '1' || normalized == 'true';
   }
 
   bool get _proctorVerified {
     if (!_detail.containsKey('proctor_verified')) return true;
     final val = _detail['proctor_verified'];
-    return val == true || val == 1 || val.toString() == '1';
+    if (val == null) return true;
+    final normalized = val.toString().trim().toLowerCase();
+    return val == true ||
+        val == 1 ||
+        normalized == '1' ||
+        normalized == 'true' ||
+        normalized == 'y' ||
+        normalized == 'yes' ||
+        normalized == 'verified';
   }
 
   bool get _butuhToken {
@@ -75,23 +104,36 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
         _detail['butuh_token'] ??
         _detail['token_required'] ??
         false;
-    return val == true || val == 1 || val.toString() == '1';
+    final normalized = val.toString().trim().toLowerCase();
+    return val == true || val == 1 || normalized == '1' || normalized == 'true';
   }
 
   Future<void> _mulaiUjian() async {
+    if (_isStarting) return;
+
+    // Jika status di layar masih belum terverifikasi, coba tarik data terbaru dari server dulu
     if (!_proctorVerified) {
-      _showSnack(
-        (_detail['proctor_message'] ??
-                'Menunggu verifikasi kehadiran oleh Pengawas Ruang.')
-            .toString(),
-        isError: true,
-      );
-      return;
+      setState(() => _isStarting = true);
+      await _fetchDetail(silent: true);
+      if (!mounted) return;
+      setState(() => _isStarting = false);
+
+      if (!_proctorVerified) {
+        _showSnack(
+          (_detail['proctor_message'] ??
+                  'Menunggu verifikasi kehadiran oleh Pengawas Ruang.')
+              .toString(),
+          isError: true,
+        );
+        return;
+      }
     }
 
     if (!_agreedRules) {
-      _showSnack('Centang pernyataan persetujuan tata tertib terlebih dahulu.',
-          isError: true);
+      _showSnack(
+        'Centang kotak persetujuan tata tertib di atas tombol terlebih dahulu.',
+        isError: true,
+      );
       return;
     }
 
@@ -111,10 +153,16 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       if (res['status'] == true && res['data'] is Map) {
         final examPayload = Map<String, dynamic>.from(res['data'] as Map);
 
-        await ExamSecurity.enableSecureMode();
-        await ExamSecurity.startLockTask();
+        // Jalankan mode keamanan secara terpisah agar tidak memblokir masuk ruang ujian
+        try {
+          await ExamSecurity.enableSecureMode();
+        } catch (_) {}
+        try {
+          await ExamSecurity.startLockTask();
+        } catch (_) {}
 
         if (!mounted) return;
+        _verifyPollTimer?.cancel();
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
@@ -143,6 +191,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
   void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
@@ -155,6 +204,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
   @override
   void dispose() {
+    _verifyPollTimer?.cancel();
     _tokenController.dispose();
     super.dispose();
   }
@@ -223,7 +273,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
         actions: [
           IconButton(
             tooltip: 'Perbarui Status',
-            onPressed: _isLoading ? null : _fetchDetail,
+            onPressed: _isLoading ? null : () => _fetchDetail(),
             icon: const Icon(Icons.refresh_rounded, color: AppConfig.textMain),
           ),
         ],
@@ -243,7 +293,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                                 const TextStyle(color: AppConfig.dangerColor)),
                         const SizedBox(height: 12),
                         ElevatedButton(
-                            onPressed: _fetchDetail,
+                            onPressed: () => _fetchDetail(),
                             child: const Text('Coba Lagi')),
                       ],
                     ),
@@ -440,29 +490,43 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                       const SizedBox(height: 12),
                     ],
 
-                    CheckboxListTile(
-                      value: _agreedRules,
-                      onChanged: (v) =>
-                          setState(() => _agreedRules = v ?? false),
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text(
-                        'Saya siap mengerjakan ujian secara jujur dan menyetujui penguncian layar selama ujian berlangsung.',
-                        style:
-                            TextStyle(fontSize: 12.5, color: AppConfig.textMain),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: _agreedRules
+                              ? AppConfig.primaryColor
+                              : AppConfig.borderColor,
+                        ),
+                      ),
+                      child: CheckboxListTile(
+                        value: _agreedRules,
+                        onChanged: (v) =>
+                            setState(() => _agreedRules = v ?? false),
+                        activeColor: AppConfig.primaryColor,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 2),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: const Text(
+                          'Saya siap mengerjakan ujian secara jujur dan menyetujui penguncian layar selama ujian berlangsung.',
+                          style: TextStyle(
+                              fontSize: 12.5, color: AppConfig.textMain),
+                        ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 16),
 
                     SizedBox(
                       height: 52,
                       child: ElevatedButton.icon(
-                        onPressed:
-                            (_isStarting || !_proctorVerified) ? null : _mulaiUjian,
+                        onPressed: _isStarting ? null : _mulaiUjian,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: _isInProgress
-                              ? AppConfig.warningColor
-                              : AppConfig.primaryColor,
+                          backgroundColor: !_proctorVerified
+                              ? AppConfig.textMuted
+                              : (_isInProgress
+                                  ? AppConfig.warningColor
+                                  : AppConfig.primaryColor),
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
