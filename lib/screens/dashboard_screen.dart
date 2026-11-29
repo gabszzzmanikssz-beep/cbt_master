@@ -35,6 +35,26 @@ class _DashboardScreenState extends State<DashboardScreen>
     _loadCachedData().then((_) => _fetchDashboard());
   }
 
+  bool _isValidNetworkUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return false;
+    final uri = Uri.tryParse(trimmed);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
+  List<JsonMap> _toSafeMapList(dynamic rawList) {
+    if (rawList is! List) return [];
+    final result = <JsonMap>[];
+    for (final item in rawList) {
+      if (item is Map) {
+        result.add(Map<String, dynamic>.from(item));
+      }
+    }
+    return result;
+  }
+
   Future<void> _loadCachedData() async {
     final prefs = await SharedPreferences.getInstance();
     final cachedProfile = prefs.getString('cbt_profile') ?? '';
@@ -44,14 +64,18 @@ class _DashboardScreenState extends State<DashboardScreen>
       setState(() {
         if (cachedProfile.isNotEmpty) {
           try {
-            _profile =
-                Map<String, dynamic>.from(jsonDecode(cachedProfile) as Map);
+            final decoded = jsonDecode(cachedProfile);
+            if (decoded is Map) {
+              _profile = Map<String, dynamic>.from(decoded);
+            }
           } catch (_) {}
         }
         if (cachedSettings.isNotEmpty) {
           try {
-            _appSettings =
-                Map<String, dynamic>.from(jsonDecode(cachedSettings) as Map);
+            final decoded = jsonDecode(cachedSettings);
+            if (decoded is Map) {
+              _appSettings = Map<String, dynamic>.from(decoded);
+            }
           } catch (_) {}
         }
       });
@@ -87,15 +111,12 @@ class _DashboardScreenState extends State<DashboardScreen>
             ? Map<String, dynamic>.from(data['profile'] as Map)
             : _profile;
 
-        final rawActive = (data['active_exams'] as List<dynamic>?) ??
-            (data['ujian_aktif'] as List<dynamic>?) ??
-            [];
-        final rawUpcoming = (data['upcoming_exams'] as List<dynamic>?) ??
-            (data['ujian_mendatang'] as List<dynamic>?) ??
-            [];
-        final rawHistory = (data['exam_history'] as List<dynamic>?) ??
-            (data['riwayat'] as List<dynamic>?) ??
-            [];
+        final parsedActive = _toSafeMapList(
+            data['active_exams'] ?? data['ujian_aktif']);
+        final parsedUpcoming = _toSafeMapList(
+            data['upcoming_exams'] ?? data['ujian_mendatang']);
+        final parsedHistory = _toSafeMapList(
+            data['exam_history'] ?? data['riwayat']);
 
         final prefs = await SharedPreferences.getInstance();
         if (prof.isNotEmpty) {
@@ -109,15 +130,9 @@ class _DashboardScreenState extends State<DashboardScreen>
         setState(() {
           _appSettings = settings;
           _profile = prof;
-          _activeExams = rawActive
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
-          _upcomingExams = rawUpcoming
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
-          _examHistory = rawHistory
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
+          _activeExams = parsedActive;
+          _upcomingExams = parsedUpcoming;
+          _examHistory = parsedHistory;
           _isLoading = false;
         });
       } else {
@@ -174,6 +189,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('cbt_access_token');
     await prefs.remove('cbt_profile');
+    await prefs.remove('cbt_profile_json');
 
     if (!mounted) return;
     if (message != null && message.isNotEmpty) {
@@ -206,6 +222,25 @@ class _DashboardScreenState extends State<DashboardScreen>
     super.dispose();
   }
 
+  Widget _wrapSafeContext(BuildContext context, Widget child) {
+    final localized = Localizations.override(
+      context: context,
+      delegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
+      child: child,
+    );
+    if (Overlay.maybeOf(context) != null) {
+      return localized;
+    }
+    return Overlay(
+      initialEntries: [
+        OverlayEntry(builder: (_) => localized),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final schoolName =
@@ -214,7 +249,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     final tp = (_appSettings['tahun_pelajaran'] ?? '-').toString();
     final smt = (_appSettings['semester'] ?? '-').toString();
 
-    return Scaffold(
+    final screen = Scaffold(
       backgroundColor: AppConfig.bgColor,
       appBar: AppBar(
         backgroundColor: Colors.white,
@@ -263,12 +298,13 @@ class _DashboardScreenState extends State<DashboardScreen>
           children: [
             _buildProfileCard(),
             const SizedBox(height: 16),
-            Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
+            Material(
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppConfig.borderColor),
+                side: const BorderSide(color: AppConfig.borderColor),
               ),
+              clipBehavior: Clip.antiAlias,
               child: TabBar(
                 controller: _tabController,
                 labelColor: AppConfig.primaryColor,
@@ -276,8 +312,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                 indicatorColor: AppConfig.primaryColor,
                 indicatorWeight: 3,
                 labelStyle: const TextStyle(
+                  inherit: true,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w800,
+                ),
+                unselectedLabelStyle: const TextStyle(
+                  inherit: true,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
                 ),
                 onTap: (_) => setState(() {}),
                 tabs: [
@@ -301,6 +343,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
       ),
     );
+
+    return _wrapSafeContext(context, screen);
   }
 
   Widget _buildProfileCard() {
@@ -341,7 +385,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 radius: 28,
                 backgroundColor: Colors.white.withValues(alpha: 0.2),
                 child: ClipOval(
-                  child: fotoUrl.isNotEmpty
+                  child: _isValidNetworkUrl(fotoUrl)
                       ? Image.network(
                           fotoUrl,
                           width: 56,
