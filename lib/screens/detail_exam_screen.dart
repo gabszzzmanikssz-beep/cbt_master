@@ -48,8 +48,12 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
     }
 
     try {
-      final res = await ApiService.getDetailUjian(widget.idJadwal);
+      final dynamic rawRes = await ApiService.getDetailUjian(widget.idJadwal);
       if (!mounted) return;
+
+      final Map<String, dynamic> res = rawRes is Map
+          ? Map<String, dynamic>.from(rawRes)
+          : <String, dynamic>{};
 
       if (_isSuccessStatus(res) && res['data'] is Map) {
         setState(() {
@@ -159,9 +163,13 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
     setState(() => _isStarting = true);
     try {
-      final res =
+      final dynamic rawRes =
           await ApiService.mulaiUjian(widget.idJadwal, token: tokenInput);
       if (!mounted) return;
+
+      final Map<String, dynamic> res = rawRes is Map
+          ? Map<String, dynamic>.from(rawRes)
+          : <String, dynamic>{};
 
       final bool isOk = _isSuccessStatus(res);
       Map<String, dynamic>? examPayload;
@@ -184,6 +192,8 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       }
 
       if (isOk && examPayload != null) {
+        final Map<String, dynamic> safePayload = examPayload;
+
         // Batasi maksimal 2 detik agar penguncian layar Android tidak menahan navigasi
         try {
           await ExamSecurity.enableSecureMode()
@@ -196,15 +206,18 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
         if (!mounted) return;
         _verifyPollTimer?.cancel();
+        setState(() => _isStarting = false);
+
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
             builder: (_) => ExamScreen(
               idJadwal: widget.idJadwal,
-              initialData: examPayload!,
+              initialData: safePayload,
             ),
           ),
         );
+        return;
       } else {
         final serverMsg = (res['message'] ??
                 'Server menolak memulai ujian (status: ${res['status']}, tipe data: ${res['data']?.runtimeType}).')
@@ -212,9 +225,18 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
         setState(() => _actionErrorMsg = serverMsg);
         _showSnack(serverMsg, isError: true);
       }
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
-      final errMsg = 'Gagal memulai ujian: $e';
+      final traceLines = st
+          .toString()
+          .split('\n')
+          .where((line) => line.contains('.dart'))
+          .take(2)
+          .map((line) => line.trim())
+          .join('\n');
+      final errMsg = traceLines.isNotEmpty
+          ? 'Gagal memulai ujian: $e\n$traceLines'
+          : 'Gagal memulai ujian: $e';
       setState(() => _actionErrorMsg = errMsg);
       _showSnack(errMsg, isError: true);
     } finally {
@@ -263,6 +285,9 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final String? loadError = _errorMsg;
+    final String? actionError = _actionErrorMsg;
+
     final mapel =
         (_detail['nama_mapel'] ?? _detail['mapel'] ?? 'Mata Pelajaran')
             .toString();
@@ -313,14 +338,14 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : _errorMsg != null
+          : loadError != null
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_errorMsg!,
+                        Text(loadError,
                             textAlign: TextAlign.center,
                             style:
                                 const TextStyle(color: AppConfig.dangerColor)),
@@ -552,7 +577,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    if (_actionErrorMsg != null) ...[
+                    if (actionError != null) ...[
                       Container(
                         margin: const EdgeInsets.only(bottom: 12),
                         padding: const EdgeInsets.all(12),
@@ -569,7 +594,7 @@ class _DetailExamScreenState extends State<DetailExamScreen> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                _actionErrorMsg!,
+                                actionError,
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
