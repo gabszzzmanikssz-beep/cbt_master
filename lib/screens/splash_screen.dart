@@ -1,4 +1,5 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
@@ -14,6 +15,9 @@ class SplashScreen extends StatefulWidget {
 
 class _SplashScreenState extends State<SplashScreen> {
   String _statusText = 'Menghubungkan ke server ujian...';
+  String _appName = 'CBT MASTER';
+  String _schoolName = 'Exam Browser & Proctoring System';
+  String _schoolLogo = '';
   bool _hasError = false;
 
   @override
@@ -32,20 +36,42 @@ class _SplashScreenState extends State<SplashScreen> {
       final res = await ApiService.checkServerStatus();
       if (!mounted) return;
 
+      final data = res['data'] is Map
+          ? Map<String, dynamic>.from(res['data'] as Map)
+          : <String, dynamic>{};
+
+      if (data.isNotEmpty) {
+        final appSettings = data['app_settings'] is Map
+            ? Map<String, dynamic>.from(data['app_settings'] as Map)
+            : data;
+
+        setState(() {
+          _appName = (appSettings['app_name'] ?? _appName).toString();
+          _schoolName = (appSettings['school_name'] ?? _schoolName).toString();
+          _schoolLogo = (appSettings['school_logo'] ?? '').toString();
+        });
+
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('cbt_app_settings', jsonEncode(appSettings));
+      }
+
       if (res['status'] != true) {
         setState(() {
           _hasError = true;
-          _statusText = res['message'] ?? 'Server CBT sedang dalam pemeliharaan.';
+          _statusText =
+              (res['message'] ?? 'Server CBT sedang dalam pemeliharaan.').toString();
         });
         return;
       }
 
-      final data = res['data'] as Map<String, dynamic>? ?? {};
-      final int minVersion = int.tryParse('${data['min_version_code'] ?? 1}') ?? 1;
-      if (AppConfig.appVersionCode < minVersion) {
+      final int minVersion =
+          int.tryParse('${data['min_version_code'] ?? 1}') ?? 1;
+      final bool forceUpdate = data['force_update'] == true;
+      if (forceUpdate || AppConfig.appVersionCode < minVersion) {
         setState(() {
           _hasError = true;
-          _statusText = 'Versi aplikasi sudah usang. Silakan unduh versi terbaru dari panitia.';
+          _statusText =
+              'Versi aplikasi sudah usang. Silakan unduh versi terbaru dari panitia.';
         });
         return;
       }
@@ -71,7 +97,8 @@ class _SplashScreenState extends State<SplashScreen> {
       if (!mounted) return;
       setState(() {
         _hasError = true;
-        _statusText = 'Gagal terhubung ke server. Periksa koneksi internet Anda.';
+        _statusText =
+            'Gagal terhubung ke server. Periksa koneksi internet Anda.';
       });
     }
   }
@@ -88,8 +115,9 @@ class _SplashScreenState extends State<SplashScreen> {
             children: [
               const Spacer(),
               Container(
-                width: 84,
-                height: 84,
+                width: 88,
+                height: 88,
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(24),
@@ -101,33 +129,48 @@ class _SplashScreenState extends State<SplashScreen> {
                     ),
                   ],
                 ),
-                child: const Icon(
-                  Icons.shield_rounded,
-                  size: 46,
-                  color: AppConfig.primaryColor,
-                ),
+                child: _schoolLogo.isNotEmpty
+                    ? Image.network(
+                        _schoolLogo,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Icon(
+                          Icons.shield_rounded,
+                          size: 46,
+                          color: AppConfig.primaryColor,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.shield_rounded,
+                        size: 46,
+                        color: AppConfig.primaryColor,
+                      ),
               ),
               const SizedBox(height: 20),
-              const Text(
-                'CBT MASTER',
-                style: TextStyle(
+              Text(
+                _appName.toUpperCase(),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 26,
+                  fontSize: 24,
                   fontWeight: FontWeight.w800,
-                  letterSpacing: 1.2,
+                  letterSpacing: 1.1,
                 ),
               ),
               const SizedBox(height: 6),
               Text(
-                'Exam Browser & Proctoring System',
+                _schoolName,
+                textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.85),
-                  fontSize: 13,
+                  color: Colors.white.withValues(alpha: 0.88),
+                  fontSize: 13.5,
                 ),
               ),
               const Spacer(),
               if (!_hasError) ...[
-                const CircularProgressIndicator(color: Colors.white, strokeWidth: 3),
+                const CircularProgressIndicator(
+                  color: Colors.white,
+                  strokeWidth: 3,
+                ),
                 const SizedBox(height: 16),
               ] else ...[
                 Container(
@@ -148,17 +191,25 @@ class _SplashScreenState extends State<SplashScreen> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
                     foregroundColor: AppConfig.primaryColor,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Coba Lagi', style: TextStyle(fontWeight: FontWeight.w700)),
+                  label: const Text(
+                    'Coba Lagi',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ),
               ],
               if (!_hasError)
                 Text(
                   _statusText,
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.9), fontSize: 13),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.9),
+                    fontSize: 13,
+                  ),
                 ),
               const SizedBox(height: 16),
             ],
