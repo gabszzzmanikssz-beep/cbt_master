@@ -1,4 +1,6 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../services/api_service.dart';
 import 'dashboard_screen.dart';
@@ -16,14 +18,31 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePass = true;
   bool _isLoading = false;
   String _deviceInfoText = 'Memuat ID perangkat...';
+  String _schoolName = 'Masuk Ruang Ujian';
+  String _schoolLogo = '';
 
   @override
   void initState() {
     super.initState();
-    _loadDevice();
+    _loadDeviceAndBranding();
   }
 
-  Future<void> _loadDevice() async {
+  Future<void> _loadDeviceAndBranding() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cachedSettingsRaw = prefs.getString('cbt_app_settings') ?? '';
+    if (cachedSettingsRaw.isNotEmpty) {
+      try {
+        final settings = jsonDecode(cachedSettingsRaw) as Map<String, dynamic>;
+        if (mounted) {
+          setState(() {
+            _schoolName =
+                (settings['school_name'] ?? 'Masuk Ruang Ujian').toString();
+            _schoolLogo = (settings['school_logo'] ?? '').toString();
+          });
+        }
+      } catch (_) {}
+    }
+
     final dev = await ApiService.getDeviceIdentity();
     if (!mounted) return;
     setState(() {
@@ -36,7 +55,8 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _passController.text;
 
     if (username.isEmpty || password.isEmpty) {
-      _showSnack('Nomor peserta dan password wajib diisi.', isError: true);
+      _showSnack('Nomor peserta / username dan password wajib diisi.',
+          isError: true);
       return;
     }
 
@@ -46,16 +66,39 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
 
       if (res['status'] == true) {
+        final data = res['data'] is Map
+            ? Map<String, dynamic>.from(res['data'] as Map)
+            : <String, dynamic>{};
+
+        final prefs = await SharedPreferences.getInstance();
+        final accessToken = (data['access_token'] ?? '').toString();
+        if (accessToken.isNotEmpty) {
+          await prefs.setString('cbt_access_token', accessToken);
+        }
+        if (data['profile'] is Map) {
+          await prefs.setString('cbt_profile', jsonEncode(data['profile']));
+        }
+        if (data['app_settings'] is Map) {
+          await prefs.setString(
+              'cbt_app_settings', jsonEncode(data['app_settings']));
+        }
+
+        if (!mounted) return;
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(builder: (_) => const DashboardScreen()),
         );
       } else {
-        _showSnack(res['message'] ?? 'Login gagal. Periksa akun atau perangkat Anda.', isError: true);
+        _showSnack(
+          (res['message'] ?? 'Login gagal. Periksa akun atau perangkat Anda.')
+              .toString(),
+          isError: true,
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      _showSnack('Gagal terhubung ke server CBT. Coba beberapa saat lagi.', isError: true);
+      _showSnack('Gagal terhubung ke server CBT. Coba beberapa saat lagi.',
+          isError: true);
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -65,7 +108,8 @@ class _LoginScreenState extends State<LoginScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(msg),
-        backgroundColor: isError ? AppConfig.dangerColor : AppConfig.successColor,
+        backgroundColor:
+            isError ? AppConfig.dangerColor : AppConfig.successColor,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -81,6 +125,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppConfig.bgColor,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -90,32 +135,43 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 Center(
                   child: Container(
-                    width: 68,
-                    height: 68,
+                    width: 72,
+                    height: 72,
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: AppConfig.primarySoft,
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Icon(
-                      Icons.school_rounded,
-                      size: 36,
-                      color: AppConfig.primaryColor,
-                    ),
+                    child: _schoolLogo.isNotEmpty
+                        ? Image.network(
+                            _schoolLogo,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, __, ___) => const Icon(
+                              Icons.school_rounded,
+                              size: 36,
+                              color: AppConfig.primaryColor,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.school_rounded,
+                            size: 36,
+                            color: AppConfig.primaryColor,
+                          ),
                   ),
                 ),
                 const SizedBox(height: 18),
-                const Text(
-                  'Masuk Ruang Ujian',
+                Text(
+                  _schoolName,
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 22,
+                  style: const TextStyle(
+                    fontSize: 21,
                     fontWeight: FontWeight.w800,
                     color: AppConfig.textMain,
                   ),
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Gunakan Nomor Peserta & Password kartu ujian Anda',
+                  'Gunakan Nomor Peserta / Username & Password kartu ujian Anda',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, color: AppConfig.textMuted),
                 ),
@@ -149,11 +205,13 @@ class _LoginScreenState extends State<LoginScreen> {
                           fillColor: AppConfig.bgColor,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: AppConfig.borderColor),
+                            borderSide:
+                                const BorderSide(color: AppConfig.borderColor),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: AppConfig.borderColor),
+                            borderSide:
+                                const BorderSide(color: AppConfig.borderColor),
                           ),
                         ),
                       ),
@@ -175,20 +233,25 @@ class _LoginScreenState extends State<LoginScreen> {
                           hintText: 'Masukkan password',
                           prefixIcon: const Icon(Icons.lock_outline_rounded),
                           suffixIcon: IconButton(
-                            onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                            onPressed: () =>
+                                setState(() => _obscurePass = !_obscurePass),
                             icon: Icon(
-                              _obscurePass ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                              _obscurePass
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
                             ),
                           ),
                           filled: true,
                           fillColor: AppConfig.bgColor,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: AppConfig.borderColor),
+                            borderSide:
+                                const BorderSide(color: AppConfig.borderColor),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
-                            borderSide: const BorderSide(color: AppConfig.borderColor),
+                            borderSide:
+                                const BorderSide(color: AppConfig.borderColor),
                           ),
                         ),
                       ),
@@ -209,11 +272,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               ? const SizedBox(
                                   width: 22,
                                   height: 22,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5),
+                                  child: CircularProgressIndicator(
+                                      color: Colors.white, strokeWidth: 2.5),
                                 )
                               : const Text(
                                   'Masuk Sekarang',
-                                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                                  style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700),
                                 ),
                         ),
                       ),
@@ -222,19 +288,22 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 18),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: AppConfig.primarySoft,
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.phonelink_lock_rounded, size: 18, color: AppConfig.primaryColor),
+                      const Icon(Icons.phonelink_lock_rounded,
+                          size: 18, color: AppConfig.primaryColor),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           _deviceInfoText,
-                          style: const TextStyle(fontSize: 11.5, color: AppConfig.primaryDark),
+                          style: const TextStyle(
+                              fontSize: 11.5, color: AppConfig.primaryDark),
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
