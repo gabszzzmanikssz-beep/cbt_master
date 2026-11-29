@@ -86,7 +86,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
               '')
           .toString()
           .trim();
-      if (savedAns.isNotEmpty) {
+      if (savedAns.isNotEmpty &&
+          savedAns != '[]' &&
+          savedAns != '{}' &&
+          savedAns != 'a:0:{}') {
         _answers[qId] = savedAns;
       }
       final rawRagu = q['is_ragu'] ?? q['ragu'] ?? false;
@@ -107,6 +110,25 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     return raw
         .replaceAll(RegExp(r'\bsrc\s*=\s*""', caseSensitive: false), '')
         .replaceAll(RegExp(r"\bsrc\s*=\s*''", caseSensitive: false), '');
+  }
+
+  bool _isQuestionAnswered(String qId) {
+    final val = (_answers[qId] ?? '').trim();
+    if (val.isEmpty || val == '[]' || val == '{}' || val == 'a:0:{}') {
+      return false;
+    }
+    return true;
+  }
+
+  int _countAnsweredQuestions() {
+    int count = 0;
+    for (final q in _questions) {
+      final qId = _extractQuestionId(q);
+      if (_isQuestionAnswered(qId)) {
+        count++;
+      }
+    }
+    return count;
   }
 
   void _syncEssayControllerForCurrent() {
@@ -160,7 +182,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
       final res = await ApiService.laporPelanggaran(
         idJadwal: widget.idJadwal,
         jenisPelanggaran: reason,
-      );
+      ).timeout(const Duration(seconds: 8));
       if (res['data'] is Map) {
         final srvCount =
             int.tryParse('${res['data']['jml_pelanggaran'] ?? _violationCount}');
@@ -183,67 +205,91 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
       showDialog(
         context: context,
         barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: AppConfig.dangerColor),
-              SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Peringatan Pelanggaran!',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        builder: (ctx) => _wrapSafeContext(
+          ctx,
+          AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: AppConfig.dangerColor),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Peringatan Pelanggaran!',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
                 ),
+              ],
+            ),
+            content: Text(
+              'Sistem mendeteksi aktivitas meninggalkan ruang ujian ($reason).\n\n'
+              'Pelanggaran tercatat: $_violationCount dari maksimal $_maxViolations kali. '
+              'Jika mencapai batas, ujian otomatis dikumpulkan.',
+              style: const TextStyle(fontSize: 13.5, height: 1.45),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () {
+                  _violationDialogOpen = false;
+                  Navigator.pop(ctx);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppConfig.primaryColor,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Kembali Mengerjakan'),
               ),
             ],
           ),
-          content: Text(
-            'Sistem mendeteksi aktivitas meninggalkan ruang ujian ($reason).\n\n'
-            'Pelanggaran tercatat: $_violationCount dari maksimal $_maxViolations kali. '
-            'Jika mencapai batas, ujian otomatis dikumpulkan.',
-            style: const TextStyle(fontSize: 13.5, height: 1.45),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () {
-                _violationDialogOpen = false;
-                Navigator.pop(ctx);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppConfig.primaryColor,
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Kembali Mengerjakan'),
-            ),
-          ],
         ),
       );
     }
   }
 
-  Future<void> _syncAnswersBatch() async {
-    if (_dirtyQuestionIds.isEmpty || _isSyncing) return;
+  Future<void> _syncAnswersBatch({bool forceAll = false}) async {
+    if (_isSyncing && !forceAll) return;
 
     final List<JsonMap> batchToSend = [];
     final sentIds = <String>[];
 
-    for (final qId in _dirtyQuestionIds) {
-      batchToSend.add({
-        'id_soal': int.tryParse(qId) ?? qId,
-        'jawaban': _answers[qId] ?? '',
-        'ragu': _raguSet.contains(qId) ? 1 : 0,
-      });
-      sentIds.add(qId);
+    if (forceAll) {
+      for (final q in _questions) {
+        final qId = _extractQuestionId(q);
+        if (qId.isEmpty) continue;
+        final ans = _answers[qId] ?? '';
+        final isRagu = _raguSet.contains(qId);
+        if (ans.isNotEmpty || isRagu || _dirtyQuestionIds.contains(qId)) {
+          batchToSend.add({
+            'id_soal': int.tryParse(qId) ?? qId,
+            'jawaban': ans,
+            'ragu': isRagu ? 1 : 0,
+          });
+          sentIds.add(qId);
+        }
+      }
+    } else {
+      if (_dirtyQuestionIds.isEmpty) return;
+      for (final qId in _dirtyQuestionIds) {
+        batchToSend.add({
+          'id_soal': int.tryParse(qId) ?? qId,
+          'jawaban': _answers[qId] ?? '',
+          'ragu': _raguSet.contains(qId) ? 1 : 0,
+        });
+        sentIds.add(qId);
+      }
     }
 
-    setState(() => _isSyncing = true);
+    if (batchToSend.isEmpty) return;
+
+    if (mounted) setState(() => _isSyncing = true);
     try {
       final res = await ApiService.kirimBatchJawaban(
         idJadwal: widget.idJadwal,
         daftarJawaban: batchToSend,
-      );
+      ).timeout(const Duration(seconds: 12));
+
       if (res['status'] == true) {
         _dirtyQuestionIds.removeAll(sentIds);
-        if (res['data'] is Map) {
+        if (res['data'] is Map && !forceAll) {
           final data = Map<String, dynamic>.from(res['data'] as Map);
           if (data['force_finish'] == true) {
             await _submitExam(autoSubmit: true);
@@ -306,6 +352,42 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     });
   }
 
+  Map<String, String> _parseMatchingAnswerMap(String rawSaved) {
+    final Map<String, String> result = {};
+    if (rawSaved.trim().isEmpty) return result;
+    try {
+      final decoded = jsonDecode(rawSaved);
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          if (v is List && v.isNotEmpty) {
+            result[k.toString()] = v.first.toString();
+          } else if (v != null && v.toString().trim().isNotEmpty) {
+            result[k.toString()] = v.toString().trim();
+          }
+        });
+      }
+    } catch (_) {}
+    return result;
+  }
+
+  void _selectMatchingPair(String qId, String leftKey, String rightKey) {
+    final currentPairs = _parseMatchingAnswerMap(_answers[qId] ?? '');
+    if (currentPairs[leftKey] == rightKey) {
+      currentPairs.remove(leftKey);
+    } else {
+      currentPairs[leftKey] = rightKey;
+    }
+
+    setState(() {
+      if (currentPairs.isEmpty) {
+        _answers.remove(qId);
+      } else {
+        _answers[qId] = jsonEncode(currentPairs);
+      }
+      _dirtyQuestionIds.add(qId);
+    });
+  }
+
   void _toggleRagu(String qId) {
     setState(() {
       if (_raguSet.contains(qId)) {
@@ -318,37 +400,52 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _confirmAndSubmit() async {
-    final answeredCount =
-        _answers.values.where((v) => v.trim().isNotEmpty).length;
+    if (_isSubmitting) return;
+
+    final answeredCount = _countAnsweredQuestions();
     final belumDijawab = _questions.length - answeredCount;
     final adaRagu = _raguSet.isNotEmpty;
 
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Selesaikan Ujian?',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-        content: Text(
-          'Terjawab: $answeredCount dari ${_questions.length} soal.\n'
-          '${belumDijawab > 0 ? 'Masih ada $belumDijawab soal belum dijawab.\n' : ''}'
-          '${adaRagu ? 'Masih ada ${_raguSet.length} soal ditandai ragu-ragu.\n' : ''}\n'
-          'Setelah dikumpulkan, jawaban tidak dapat diubah lagi.',
-          style: const TextStyle(fontSize: 13.5, height: 1.45),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Periksa Lagi')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppConfig.successColor,
-                foregroundColor: Colors.white),
-            child: const Text('Ya, Kumpulkan'),
+    bool? ok;
+    try {
+      ok = await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) => _wrapSafeContext(
+          ctx,
+          AlertDialog(
+            title: const Text(
+              'Selesaikan Ujian?',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+            ),
+            content: Text(
+              'Terjawab: $answeredCount dari ${_questions.length} soal.\n'
+              '${belumDijawab > 0 ? 'Belum dijawab: $belumDijawab soal.\n' : ''}'
+              '${adaRagu ? 'Ditandai ragu-ragu: ${_raguSet.length} soal.\n' : ''}\n'
+              'Setelah dikumpulkan, jawaban tidak dapat diubah lagi.',
+              style: const TextStyle(fontSize: 13.5, height: 1.45),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Periksa Lagi'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppConfig.successColor,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Ya, Kumpulkan'),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    } catch (_) {
+      // Fallback jika dialog gagal dirender pada konteks perangkat tertentu
+      ok = true;
+    }
 
     if (ok == true) {
       await _submitExam(autoSubmit: false);
@@ -357,52 +454,65 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
 
   Future<void> _submitExam({required bool autoSubmit}) async {
     if (_isSubmitting) return;
-    setState(() => _isSubmitting = true);
+    if (mounted) setState(() => _isSubmitting = true);
 
     _countdownTimer?.cancel();
     _autoSyncTimer?.cancel();
 
-    // Pastikan sisa jawaban terkirim dulu sebelum submit final
-    await _syncAnswersBatch();
+    // Kirim seluruh jawaban ke server sebelum mengakhiri sesi agar terbaca di Admin
+    await _syncAnswersBatch(forceAll: true);
 
     Map<String, dynamic>? summaryData;
     try {
-      final res = await ApiService.submitUjian(idJadwal: widget.idJadwal);
+      final res = await ApiService.submitUjian(idJadwal: widget.idJadwal)
+          .timeout(const Duration(seconds: 12));
       if (res['data'] is Map) {
         summaryData = Map<String, dynamic>.from(res['data'] as Map);
       }
     } catch (_) {}
 
-    // Lepaskan penguncian layar Android
-    await ExamSecurity.stopLockTask();
-    await ExamSecurity.disableSecureMode();
+    // Lepaskan penguncian layar Android dengan timeout agar tidak pernah tertahan
+    try {
+      await ExamSecurity.stopLockTask().timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    try {
+      await ExamSecurity.disableSecureMode().timeout(const Duration(seconds: 3));
+    } catch (_) {}
 
     if (!mounted) return;
 
     if (summaryData != null && summaryData['tampil_nilai'] == true) {
-      await showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Ujian Selesai',
-              style: TextStyle(fontWeight: FontWeight.w800)),
-          content: Text(
-            'Terjawab: ${summaryData!['terjawab'] ?? '-'} / ${summaryData['total_soal'] ?? '-'}\n'
-            'Benar PG: ${summaryData['pg_benar'] ?? '-'}\n'
-            'Skor Sementara: ${summaryData['skor_sementara'] ?? '-'}',
-            style: const TextStyle(fontSize: 14, height: 1.5),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: AppConfig.primaryColor,
-                  foregroundColor: Colors.white),
-              child: const Text('Ke Dashboard'),
+      try {
+        await showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => _wrapSafeContext(
+            ctx,
+            AlertDialog(
+              title: const Text(
+                'Ujian Selesai',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              content: Text(
+                'Terjawab: ${summaryData!['terjawab'] ?? '-'} / ${summaryData['total_soal'] ?? '-'}\n'
+                'Benar PG: ${summaryData['pg_benar'] ?? '-'}\n'
+                'Skor Sementara: ${summaryData['skor_sementara'] ?? '-'}',
+                style: const TextStyle(fontSize: 14, height: 1.5),
+              ),
+              actions: [
+                ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppConfig.primaryColor,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Ke Dashboard'),
+                ),
+              ],
             ),
-          ],
-        ),
-      );
+          ),
+        );
+      } catch (_) {}
     }
 
     if (!mounted) return;
@@ -424,83 +534,202 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
   }
 
   void _openQuestionGrid() {
+    final totalSoal = _questions.length;
+    final terjawabCount = _countAnsweredQuestions();
+    final raguCount = _raguSet.length;
+    final belumCount = (totalSoal - terjawabCount).clamp(0, totalSoal);
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Navigasi Soal • $_mapelTitle',
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 14),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(context).size.height * 0.5),
-                child: GridView.builder(
-                  shrinkWrap: true,
-                  itemCount: _questions.length,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 5,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
+        return _wrapSafeContext(
+          ctx,
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: AppConfig.borderColor,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
                   ),
-                  itemBuilder: (_, idx) {
-                    final qId = _extractQuestionId(_questions[idx]);
-                    final isCurrent = idx == _currentIndex;
-                    final isRagu = _raguSet.contains(qId);
-                    final isAnswered =
-                        (_answers[qId] ?? '').trim().isNotEmpty;
-
-                    Color bg = Colors.white;
-                    Color fg = AppConfig.textMain;
-                    if (isRagu) {
-                      bg = AppConfig.warningColor;
-                      fg = Colors.white;
-                    } else if (isAnswered) {
-                      bg = AppConfig.primaryColor;
-                      fg = Colors.white;
-                    }
-
-                    return InkWell(
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        _goToQuestion(idx);
-                      },
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: bg,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isCurrent
-                                ? AppConfig.textMain
-                                : AppConfig.borderColor,
-                            width: isCurrent ? 2.2 : 1,
-                          ),
-                        ),
-                        alignment: Alignment.center,
+                  Row(
+                    children: [
+                      Expanded(
                         child: Text(
-                          '${idx + 1}',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w800, color: fg),
+                          'Detail Soal • $_mapelTitle',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppConfig.textMain,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    );
-                  },
-                ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppConfig.primarySoft,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Total: $totalSoal Soal',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppConfig.primaryColor,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // Ringkasan status jumlah soal
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppConfig.bgColor,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppConfig.borderColor),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildLegendBadge(
+                          color: AppConfig.primaryColor,
+                          label: 'Dijawab',
+                          count: terjawabCount,
+                        ),
+                        _buildLegendBadge(
+                          color: AppConfig.warningColor,
+                          label: 'Ragu',
+                          count: raguCount,
+                        ),
+                        _buildLegendBadge(
+                          color: Colors.white,
+                          borderColor: AppConfig.borderColor,
+                          label: 'Kosong',
+                          count: belumCount,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.45,
+                    ),
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      itemCount: _questions.length,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 5,
+                        mainAxisSpacing: 10,
+                        crossAxisSpacing: 10,
+                      ),
+                      itemBuilder: (_, idx) {
+                        final qId = _extractQuestionId(_questions[idx]);
+                        final isCurrent = idx == _currentIndex;
+                        final isRagu = _raguSet.contains(qId);
+                        final isAnswered = _isQuestionAnswered(qId);
+
+                        Color bg = Colors.white;
+                        Color fg = AppConfig.textMain;
+                        if (isRagu) {
+                          bg = AppConfig.warningColor;
+                          fg = Colors.white;
+                        } else if (isAnswered) {
+                          bg = AppConfig.primaryColor;
+                          fg = Colors.white;
+                        }
+
+                        return InkWell(
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _goToQuestion(idx);
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: bg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isCurrent
+                                    ? AppConfig.textMain
+                                    : AppConfig.borderColor,
+                                width: isCurrent ? 2.2 : 1,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${idx + 1}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                color: fg,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 12),
-            ],
+            ),
           ),
         );
       },
+    );
+  }
+
+  Widget _buildLegendBadge({
+    required Color color,
+    Color? borderColor,
+    required String label,
+    required int count,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: borderColor ?? color),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '$label: $count',
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
+            color: AppConfig.textMain,
+          ),
+        ),
+      ],
     );
   }
 
@@ -550,6 +779,266 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
           'html': _sanitizeHtml(currentQ['opsi_e'].toString())
         },
     ];
+  }
+
+  List> _extractMatchingLeftItems(
+      Map<String, dynamic> currentQ) {
+    final rawLeft = currentQ['matching_left'];
+    if (rawLeft is List && rawLeft.isNotEmpty) {
+      int idx = 1;
+      return rawLeft.whereType().map((item) {
+        final m = Map<String, dynamic>.from(item);
+        final key = (m['key'] ?? '$idx').toString();
+        final no = (m['no'] ?? '$idx').toString();
+        final html =
+            _sanitizeHtml((m['text_html'] ?? m['html'] ?? '').toString());
+        idx++;
+        return {'key': key, 'no': no, 'html': html};
+      }).toList();
+    }
+    return [];
+  }
+
+  List> _extractMatchingRightItems(
+      Map<String, dynamic> currentQ) {
+    final rawRight = currentQ['matching_right'] ?? currentQ['options'];
+    if (rawRight is List && rawRight.isNotEmpty) {
+      int idx = 0;
+      return rawRight.whereType().map((item) {
+        final m = Map<String, dynamic>.from(item);
+        final fallbackLabel = String.fromCharCode(65 + idx);
+        final key = (m['key'] ?? '${idx + 1}').toString();
+        final label = (m['label'] ?? fallbackLabel).toString();
+        final html =
+            _sanitizeHtml((m['text_html'] ?? m['html'] ?? '').toString());
+        idx++;
+        return {'key': key, 'label': label, 'html': html};
+      }).toList();
+    }
+    return [];
+  }
+
+  Widget _buildMatchingQuestionSection(
+      String qId, Map<String, dynamic> currentQ) {
+    final leftItems = _extractMatchingLeftItems(currentQ);
+    final rightItems = _extractMatchingRightItems(currentQ);
+    final selectedPairs = _parseMatchingAnswerMap(_answers[qId] ?? '');
+
+    if (leftItems.isEmpty || rightItems.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppConfig.borderColor),
+        ),
+        child: const Text(
+          'Pasangan soal menjodohkan belum tersedia pada Bank Soal ini.',
+          style: TextStyle(fontSize: 14, color: AppConfig.textMuted),
+        ),
+      );
+    }
+
+    final Map<String, Map<String, String>> rightByKey = {
+      for (final r in rightItems) r['key']!: r,
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Daftar Pilihan Pasangan (Kolom Kanan)
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppConfig.borderColor),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Pilihan Pasangan Jawaban:',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppConfig.primaryColor,
+                ),
+              ),
+              const SizedBox(height: 10),
+              ...rightItems.map((r) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: AppConfig.primarySoft,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          r['label']!,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: AppConfig.primaryColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: HtmlWidget(
+                            r['html']!,
+                            textStyle: const TextStyle(
+                              fontSize: 14,
+                              color: AppConfig.textMain,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        const Padding(
+          padding: EdgeInsets.only(left: 2, bottom: 8),
+          child: Text(
+            'Cocokkan Pernyataan Berikut dengan Pilihan di Atas:',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: AppConfig.textMain,
+            ),
+          ),
+        ),
+
+        // Daftar Pernyataan (Kolom Kiri) + Tombol Pilihan Pasangan
+        ...leftItems.map((left) {
+          final leftKey = left['key']!;
+          final chosenRightKey = selectedPairs[leftKey];
+          final chosenRightObj =
+              chosenRightKey != null ? rightByKey[chosenRightKey] : null;
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: chosenRightObj != null
+                  ? AppConfig.primarySoft.withValues(alpha: 0.45)
+                  : Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: chosenRightObj != null
+                    ? AppConfig.primaryColor
+                    : AppConfig.borderColor,
+                width: chosenRightObj != null ? 1.5 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppConfig.textMain,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '${left['no']}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: HtmlWidget(
+                        left['html']!,
+                        textStyle: const TextStyle(
+                          fontSize: 14.5,
+                          color: AppConfig.textMain,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: rightItems.map((r) {
+                    final rKey = r['key']!;
+                    final isPicked = chosenRightKey == rKey;
+                    return InkWell(
+                      onTap: () => _selectMatchingPair(qId, leftKey, rKey),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: isPicked
+                              ? AppConfig.primaryColor
+                              : AppConfig.bgColor,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isPicked
+                                ? AppConfig.primaryColor
+                                : AppConfig.borderColor,
+                          ),
+                        ),
+                        child: Text(
+                          'Pasangan ${r['label']}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color:
+                                isPicked ? Colors.white : AppConfig.textMain,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  String _getJenisSoalLabel(int jenisSoal) {
+    switch (jenisSoal) {
+      case 1:
+        return 'Pilihan Ganda';
+      case 2:
+        return 'PG Kompleks (Pilih > 1)';
+      case 3:
+        return 'Menjodohkan';
+      case 4:
+        return 'Isian Singkat';
+      case 5:
+        return 'Uraian / Essai';
+      default:
+        return 'Soal Ujian';
+    }
   }
 
   @override
@@ -616,6 +1105,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
     final selectedOpt = _answers[qId] ?? '';
     final isRagu = _raguSet.contains(qId);
     final options = _extractNormalizedOptions(currentQ);
+    final answeredCount = _countAnsweredQuestions();
 
     List<String> multiSelectedKeys = [];
     if (jenisSoal == 2 && selectedOpt.isNotEmpty) {
@@ -631,7 +1121,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
             const SnackBar(
               content:
                   Text('Tombol kembali dinonaktifkan selama ujian berlangsung.'),
@@ -647,24 +1137,41 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
           surfaceTintColor: Colors.white,
           automaticallyImplyLeading: false,
           elevation: 1,
+          titleSpacing: 12,
           title: Row(
             children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: AppConfig.primarySoft,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Soal ${safeIndex + 1}/${_questions.length}',
-                  style: const TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: AppConfig.primaryColor),
+              InkWell(
+                onTap: _openQuestionGrid,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppConfig.primarySoft,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Soal ${safeIndex + 1}/${_questions.length}',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: AppConfig.primaryColor,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.grid_view_rounded,
+                        size: 15,
+                        color: AppConfig.primaryColor,
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               if (_isSyncing)
                 const SizedBox(
                   width: 14,
@@ -674,7 +1181,7 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
               const Spacer(),
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                 decoration: BoxDecoration(
                   color: _remainingSeconds < 300
                       ? AppConfig.dangerColor
@@ -682,16 +1189,18 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.timer_outlined,
-                        color: Colors.white, size: 15),
-                    const SizedBox(width: 5),
+                        color: Colors.white, size: 14),
+                    const SizedBox(width: 4),
                     Text(
                       _formatTimer(_remainingSeconds),
                       style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13.5),
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
                 ),
@@ -699,17 +1208,55 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
             ],
           ),
           actions: [
-            IconButton(
-              tooltip: 'Daftar Nomor Soal',
-              onPressed: _openQuestionGrid,
-              icon: const Icon(Icons.grid_view_rounded,
-                  color: AppConfig.textMain),
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: TextButton.icon(
+                onPressed: _openQuestionGrid,
+                style: TextButton.styleFrom(
+                  foregroundColor: AppConfig.textMain,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                icon: const Icon(Icons.list_alt_rounded, size: 19),
+                label: Text(
+                  '$answeredCount/${_questions.length}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12.5,
+                  ),
+                ),
+              ),
             ),
           ],
         ),
         body: ListView(
           padding: const EdgeInsets.all(18),
           children: [
+            // Badge Jenis Soal
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppConfig.borderColor),
+                    ),
+                    child: Text(
+                      _getJenisSoalLabel(jenisSoal),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: AppConfig.textMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
             // Kotak Pertanyaan
             Container(
               padding: const EdgeInsets.all(16),
@@ -721,13 +1268,19 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
               child: HtmlWidget(
                 soalHtml,
                 textStyle: const TextStyle(
-                    fontSize: 15, height: 1.55, color: AppConfig.textMain),
+                  fontSize: 15,
+                  height: 1.55,
+                  color: AppConfig.textMain,
+                ),
               ),
             ),
             const SizedBox(height: 16),
 
-            // Daftar Pilihan Jawaban (PG / PG Kompleks) atau Input Teks (Isian/Esai)
-            if (options.isNotEmpty)
+            // Render berdasarkan Jenis Soal:
+            // 3 = Menjodohkan | 1 & 2 = PG / PG Kompleks | 4 & 5 = Isian / Essai
+            if (jenisSoal == 3)
+              _buildMatchingQuestionSection(qId, currentQ)
+            else if ((jenisSoal == 1 || jenisSoal == 2) && options.isNotEmpty)
               ...options.map((opt) {
                 final key = opt['key']!;
                 final label = opt['label']!;
@@ -792,7 +1345,9 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                             child: HtmlWidget(
                               opt['html']!,
                               textStyle: const TextStyle(
-                                  fontSize: 14.5, color: AppConfig.textMain),
+                                fontSize: 14.5,
+                                color: AppConfig.textMain,
+                              ),
                             ),
                           ),
                         ),
@@ -812,12 +1367,15 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Jawaban Anda:',
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: AppConfig.textMain),
+                    Text(
+                      jenisSoal == 4
+                          ? 'Jawaban Isian Singkat:'
+                          : 'Jawaban Uraian / Essai:',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppConfig.textMain,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     TextField(
@@ -900,8 +1458,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                           borderRadius: BorderRadius.circular(10)),
                     ),
                     icon: const Icon(Icons.flag_rounded, size: 18),
-                    label: const Text('Ragu',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
+                    label: const Text(
+                      'Ragu',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -917,8 +1477,10 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                             borderRadius: BorderRadius.circular(10)),
                       ),
                       icon: const Icon(Icons.chevron_right_rounded, size: 20),
-                      label: const Text('Lanjut',
-                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      label: const Text(
+                        'Lanjut',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   )
                 else
@@ -932,10 +1494,21 @@ class _ExamScreenState extends State<ExamScreen> with WidgetsBindingObserver {
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10)),
                       ),
-                      icon: const Icon(Icons.check_circle_outline_rounded,
-                          size: 18),
-                      label: const Text('Selesai',
-                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      icon: _isSubmitting
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_circle_outline_rounded,
+                              size: 18),
+                      label: Text(
+                        _isSubmitting ? 'Mengirim...' : 'Selesai',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
               ],
